@@ -1,0 +1,40 @@
+name: Build Glossy Core
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Fetch Android OpenJDK runtime (Termux package repo)
+        run: python3 tools/fetch_runtime.py app/src/main/assets/runtime.zip
+      - name: Compile test jar
+        run: |
+          mkdir -p build/hello
+          javac --release 8 -d build/hello jvm-test/HelloGlossy.java
+          jar cf app/src/main/assets/hello.jar -C build/hello .
+      - name: Build native bridge
+        run: |
+          NDK="${ANDROID_NDK_HOME:-${ANDROID_NDK_LATEST_HOME:-}}"
+          if [ -z "$NDK" ] || [ ! -d "$NDK" ]; then NDK=$(ls -d "$ANDROID_HOME"/ndk/* | sort -V | tail -n1); fi
+          echo "NDK=$NDK"
+          CC="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang"
+          mkdir -p app/src/main/jniLibs/arm64-v8a
+          "$CC" -shared -fPIC -O2 -Wall -o app/src/main/jniLibs/arm64-v8a/libglossycore.so app/src/main/cpp/glossycore.c -llog -ldl
+          ls -l app/src/main/jniLibs/arm64-v8a
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.9
+      - name: Build APK
+        run: gradle assembleRelease --no-daemon --stacktrace
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GlossyCore-apk
+          path: app/build/outputs/apk/release/*.apk
