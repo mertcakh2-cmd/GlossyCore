@@ -99,7 +99,7 @@ static void do_run(const char *base, const char *order, const char *jdk, const c
 
     JavaVMInitArgs args;
     memset(&args, 0, sizeof args);
-    args.version = JNI_VERSION_1_8;
+    args.version = 0x00010008;
     args.nOptions = n;
     args.options = opts;
     args.ignoreUnrecognized = JNI_FALSE;
