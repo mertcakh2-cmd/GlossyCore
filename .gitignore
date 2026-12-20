@@ -4,3 +4,4 @@ local.properties
 app/src/main/assets/runtime.zip
 app/src/main/assets/hello.jar
 app/src/main/jniLibs/
+third_party/

@@ -113,6 +113,7 @@ public class MainActivity extends Activity {
             } }); }
         }));
 
+        root.addView(button("4. Test C - graphics bridge (gl4es)", new View.OnClickListener() { @Override public void onClick(View v) { startActivity(new android.content.Intent(MainActivity.this, GlActivity.class)); } }));
         scroll = new ScrollView(this);
         logView = new TextView(this);
         logView.setTextColor(0xFFE8F4FF);
