@@ -11,27 +11,48 @@ mkdir -p third_party
 git clone --depth 1 https://github.com/ptitSeb/gl4es.git third_party/gl4es
 cd third_party/gl4es
 git log -1 --format='gl4es commit %H'
-ls
 OUT="$ROOT/app/src/main/jniLibs/arm64-v8a"
 mkdir -p "$OUT"
 FLAGS="-DGL4ES_COMPILE_FOR_USE_IN_SHARED_LIB -DNO_INIT_CONSTRUCTOR -DDEFAULT_ES=2"
 
 build_ndk() {
   [ -f Android.mk ] || return 1
-  grep -n 'MODULE\|BUILD_\|STATICLIB\|LDLIBS\|DEFAULT_ES\|NO_INIT' Android.mk || true
   sed -i 's/include \$(BUILD_STATIC_LIBRARY)/include $(BUILD_SHARED_LIBRARY)/' Android.mk
   sed -i 's/^\([[:space:]]*\)LOCAL_CFLAGS += -DSTATICLIB/\1# LOCAL_CFLAGS += -DSTATICLIB/' Android.mk
   printf 'APP_ABI := arm64-v8a\nAPP_PLATFORM := android-26\nAPP_CFLAGS := %s\n' "$FLAGS" > Application.mk
-  "$NDK/ndk-build" -j"$(nproc)" NDK_PROJECT_PATH="$PWD" APP_BUILD_SCRIPT="$PWD/Android.mk" \
-      NDK_APPLICATION_MK="$PWD/Application.mk" NDK_OUT="$PWD/ndkout" NDK_LIBS_OUT="$PWD/ndklibs" || return 1
+  local ok=0 round changed s f b
+  for round in 1 2 3 4; do
+    echo "--- ndk-build round $round"
+    if "$NDK/ndk-build" -j"$(nproc)" NDK_PROJECT_PATH="$PWD" APP_BUILD_SCRIPT="$PWD/Android.mk" \
+         NDK_APPLICATION_MK="$PWD/Application.mk" NDK_OUT="$PWD/ndkout" NDK_LIBS_OUT="$PWD/ndklibs" > ndk.log 2>&1; then
+      ok=1; break
+    fi
+    grep -h 'undefined symbol' ndk.log | sed 's/.*undefined symbol: //' | sort -u > undef.txt || true
+    echo "undefined symbols:"; head -n 40 undef.txt
+    if [ ! -s undef.txt ]; then echo "no undefined symbols – real error:"; grep -E 'error' ndk.log | head -n 20; return 1; fi
+    changed=0
+    while read -r s; do
+      for f in $(grep -rlw -- "$s" src --include='*.c' 2>/dev/null | grep -v '^src/agl/' || true); do
+        b=$(basename "$f")
+        if ! grep -q "$b" Android.mk; then
+          echo "adding $f to the build (needed for $s)"
+          sed -i "s#include \$(BUILD_SHARED_LIBRARY)#LOCAL_SRC_FILES += $f\ninclude \$(BUILD_SHARED_LIBRARY)#" Android.mk
+          changed=1
+        fi
+      done
+    done < undef.txt
+    if [ "$changed" = 0 ]; then echo "no unlisted source file defines these symbols"; return 1; fi
+  done
+  [ "$ok" = 1 ] || return 1
+  local SO
   SO=$(find ndklibs -name '*.so' | head -n1)
   [ -n "$SO" ] || return 1
   cp "$SO" "$OUT/libgl4es.so"
 }
 
 build_direct() {
-  CC="$BIN/aarch64-linux-android26-clang"
-  SRCS=$(find src -name '*.c')
+  local CC="$BIN/aarch64-linux-android26-clang" SRCS
+  SRCS=$(find src -name '*.c' -not -path 'src/agl/*')
   "$CC" -shared -fPIC -O2 -w -DANDROID -DNOX11 -DNO_GBM $FLAGS -Iinclude -Isrc -Isrc/gl -Isrc/glx \
       $SRCS -o "$OUT/libgl4es.so" -ldl -llog -lm
 }
