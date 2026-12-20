@@ -15,5 +15,6 @@
             </intent-filter>
         </activity>
             <activity android:name=".GlActivity" android:exported="false" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout" />
+            <activity android:name=".JvmGlActivity" android:exported="false" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout" />
     </application>
 </manifest>

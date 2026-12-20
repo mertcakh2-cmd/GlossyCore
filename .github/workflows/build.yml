@@ -15,10 +15,10 @@ jobs:
           java-version: 17
       - name: Fetch Android OpenJDK runtime (Termux package repo)
         run: python3 tools/fetch_runtime.py app/src/main/assets/runtime.zip
-      - name: Compile test jar
+      - name: Compile Java programs that run inside the app
         run: |
           mkdir -p build/hello
-          javac --release 8 -d build/hello jvm-test/HelloGlossy.java
+          javac --release 8 -d build/hello jvm-test/*.java
           jar cf app/src/main/assets/hello.jar -C build/hello .
       - name: Build gl4es (OpenGL to GLES translation)
         run: bash tools/build_gl4es.sh
