@@ -1,3 +1,4 @@
+import dev.glossy.GlossyNative;
 public class HelloGL {
     static final int COLOR_BUFFER = 0x4000, DEPTH_BUFFER = 0x0100, DEPTH_TEST = 0x0B71;
     static final int QUADS = 7, MODELVIEW = 0x1700, PROJECTION = 0x1701, COMPILE = 0x1300;

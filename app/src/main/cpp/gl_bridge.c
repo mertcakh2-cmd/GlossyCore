@@ -13,6 +13,7 @@
 #include "glossy.h"
 
 #define TAG "GlossyGL"
+static void *g_g4 = NULL;
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, TAG, __VA_ARGS__)
 
 typedef unsigned int GLenum;
@@ -169,6 +170,7 @@ static int open_gl(void) {
 
     g4 = dlopen(g_libpath, RTLD_NOW | RTLD_GLOBAL);
     if (!g4) { err_set("dlopen gl4es: %s", dlerror()); close_gl(); return 0; }
+    g_g4 = g4;
     info_add("gl4es library loaded");
     init_fn = (void (*)(void)) dlsym(g4, "initialize_gl4es");
     if (init_fn) { init_fn(); info_add("initialize_gl4es() called"); }
@@ -380,7 +382,7 @@ static jstring n_glString(JNIEnv *e, jclass c, jint name) {
     return (*e)->NewStringUTF(e, S(p_glGetString((GLenum) name)));
 }
 
-int glossy_register_natives(JNIEnv *env) {
+static int register_core(JNIEnv *env) {
     static const JNINativeMethod m[] = {
         {"open", "()Z", (void *) n_open},
         {"running", "()Z", (void *) n_running},
@@ -412,9 +414,32 @@ int glossy_register_natives(JNIEnv *env) {
         {"getError", "()I", (void *) n_getError},
         {"glString", "(I)Ljava/lang/String;", (void *) n_glString}
     };
-    jclass cls = (*env)->FindClass(env, "GlossyNative");
+    jclass cls = (*env)->FindClass(env, "dev/glossy/GlossyNative");
     int n = (int) (sizeof m / sizeof m[0]);
     if (!cls) { (*env)->ExceptionClear(env); return -1; }
     if ((*env)->RegisterNatives(env, cls, m, n) != 0) { (*env)->ExceptionClear(env); return -2; }
     return n;
+}
+
+void *glossy_gl_sym(const char *name) {
+    void *p;
+    size_t n;
+    char tmp[160];
+    if (!g_g4) return NULL;
+    p = dlsym(g_g4, name);
+    if (p) return p;
+    n = strlen(name);
+    if (n > 3 && n < sizeof tmp && (strcmp(name + n - 3, "ARB") == 0 || strcmp(name + n - 3, "EXT") == 0)) {
+        memcpy(tmp, name, n - 3);
+        tmp[n - 3] = 0;
+        return dlsym(g_g4, tmp);
+    }
+    return NULL;
+}
+
+int glossy_register_natives(JNIEnv *env) {
+    int r = register_core(env);
+    glossy_register_gl(env);
+    glossy_register_gl_extra(env);
+    return r;
 }

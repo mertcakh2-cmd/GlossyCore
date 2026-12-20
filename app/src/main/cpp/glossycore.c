@@ -137,7 +137,7 @@ static void run_job(Job *j) {
     if (!ensure_vm(j)) return;
     env = g_env;
 
-    nc = (*env)->FindClass(env, "GlossyNative");
+    nc = (*env)->FindClass(env, "dev/glossy/GlossyNative");
     if (nc) {
         reg = glossy_register_natives(env);
         say(j, "registered %d native methods\n", reg);

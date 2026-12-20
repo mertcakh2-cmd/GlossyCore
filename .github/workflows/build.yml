@@ -15,13 +15,10 @@ jobs:
           java-version: 17
       - name: Fetch Android OpenJDK runtime (Termux package repo)
         run: python3 tools/fetch_runtime.py app/src/main/assets/runtime.zip
-      - name: Compile Java programs that run inside the app
-        run: |
-          mkdir -p build/hello
-          javac --release 8 -d build/hello jvm-test/*.java
-          jar cf app/src/main/assets/hello.jar -C build/hello .
       - name: Build gl4es (OpenGL to GLES translation)
         run: bash tools/build_gl4es.sh
+      - name: Build the LWJGL2-compatible layer
+        run: bash tools/build_lwjgl.sh
       - name: Build native bridge
         run: |
           NDK="${ANDROID_NDK_HOME:-${ANDROID_NDK_LATEST_HOME:-}}"
@@ -29,7 +26,8 @@ jobs:
           CC="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang"
           mkdir -p app/src/main/jniLibs/arm64-v8a
           "$CC" -shared -fPIC -O2 -Wall -o app/src/main/jniLibs/arm64-v8a/libglossycore.so \
-            app/src/main/cpp/glossycore.c app/src/main/cpp/gl_bridge.c -llog -ldl -lEGL -landroid
+            app/src/main/cpp/glossycore.c app/src/main/cpp/gl_bridge.c app/src/main/cpp/gl_gen.c app/src/main/cpp/gl_extra.c \
+            -llog -ldl -lEGL -landroid
           ls -l app/src/main/jniLibs/arm64-v8a
       - uses: gradle/actions/setup-gradle@v4
         with:

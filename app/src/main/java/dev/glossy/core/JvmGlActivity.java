@@ -16,7 +16,7 @@ import android.widget.TextView;
 
 import java.io.File;
 
-/** Stage 3: Java code inside the embedded JVM opens a window, draws with OpenGL and reads touch input. */
+/** Runs a Java main class (extra "main", default HelloGL) inside the embedded JVM, with our window, GL and touch bridge. */
 public class JvmGlActivity extends Activity implements SurfaceHolder.Callback {
     private TextView info;
     private final Handler h = new Handler(Looper.getMainLooper());
@@ -24,9 +24,12 @@ public class JvmGlActivity extends Activity implements SurfaceHolder.Callback {
     private volatile String jvmResult = "";
     private Thread worker;
     private JavaRuntime rt;
+    private String mainClass = "HelloGL";
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
+        String m = getIntent().getStringExtra("main");
+        if (m != null) mainClass = m;
         FrameLayout root = new FrameLayout(this);
         SurfaceView sv = new SurfaceView(this);
         sv.getHolder().addCallback(this);
@@ -73,6 +76,9 @@ public class JvmGlActivity extends Activity implements SurfaceHolder.Callback {
             info.setText("Runtime not installed. Go back and press button 1 first.");
             return;
         }
+        final String cp;
+        try { cp = Jars.refresh(this, rt.home); }
+        catch (Exception e) { info.setText("Could not copy jars: " + e); return; }
         Native.glAttach(holder.getSurface(), getApplicationInfo().nativeLibraryDir + "/libgl4es.so");
         worker = new Thread(null, new Runnable() {
             @Override public void run() {
@@ -80,7 +86,7 @@ public class JvmGlActivity extends Activity implements SurfaceHolder.Callback {
                 try {
                     marker.createNewFile();
                     jvmResult = Native.run(rt.home.getPath(), new File(rt.home, "load_order.txt").getPath(),
-                            rt.jdk().getPath(), new File(rt.home, "hello.jar").getPath(), "HelloGL",
+                            rt.jdk().getPath(), cp, mainClass,
                             new File(rt.home, "inproc.log").getPath(), rt.tmp.getPath(),
                             new File(rt.home, "inproc.out").getPath(), 256);
                     marker.delete();

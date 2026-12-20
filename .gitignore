@@ -5,3 +5,5 @@ app/src/main/assets/runtime.zip
 app/src/main/assets/hello.jar
 app/src/main/jniLibs/
 third_party/
+app/src/main/cpp/gl_gen.c
+app/src/main/assets/*.jar

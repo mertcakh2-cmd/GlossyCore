@@ -1,3 +1,5 @@
+package dev.glossy;
+
 /** Our own window + GL + input API. Methods are bound by the native bridge via RegisterNatives. */
 public final class GlossyNative {
     public static native boolean open();

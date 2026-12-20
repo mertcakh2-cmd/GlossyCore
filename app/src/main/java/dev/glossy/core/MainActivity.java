@@ -115,6 +115,7 @@ public class MainActivity extends Activity {
 
         root.addView(button("4. Test C - graphics bridge (gl4es)", new View.OnClickListener() { @Override public void onClick(View v) { startActivity(new android.content.Intent(MainActivity.this, GlActivity.class)); } }));
         root.addView(button("5. Test D - Java draws through our own bridge", new View.OnClickListener() { @Override public void onClick(View v) { startActivity(new android.content.Intent(MainActivity.this, JvmGlActivity.class)); } }));
+        root.addView(button("6. Test E - LWJGL2-compatible layer", new View.OnClickListener() { @Override public void onClick(View v) { startActivity(new android.content.Intent(MainActivity.this, JvmGlActivity.class).putExtra("main", "Lwjgl2Test")); } }));
         scroll = new ScrollView(this);
         logView = new TextView(this);
         logView.setTextColor(0xFFE8F4FF);
