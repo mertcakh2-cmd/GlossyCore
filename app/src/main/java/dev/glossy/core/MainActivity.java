@@ -116,6 +116,8 @@ public class MainActivity extends Activity {
         root.addView(button("4. Test C - graphics bridge (gl4es)", new View.OnClickListener() { @Override public void onClick(View v) { startActivity(new android.content.Intent(MainActivity.this, GlActivity.class)); } }));
         root.addView(button("5. Test D - Java draws through our own bridge", new View.OnClickListener() { @Override public void onClick(View v) { startActivity(new android.content.Intent(MainActivity.this, JvmGlActivity.class)); } }));
         root.addView(button("6. Test E - LWJGL2-compatible layer", new View.OnClickListener() { @Override public void onClick(View v) { startActivity(new android.content.Intent(MainActivity.this, JvmGlActivity.class).putExtra("main", "Lwjgl2Test")); } }));
+        root.addView(button("7. Download Minecraft 1.12.2", new View.OnClickListener() { @Override public void onClick(View v) { work("Download Minecraft", new Task() { public void run() throws Exception { if (!rt.installed()) { log("Install the runtime first (button 1)."); return; } new McInstaller(rt.home).install(new McInstaller.Log() { public void log(String s) { MainActivity.this.log(s); } }); } }); } }));
+        root.addView(button("8. Test F - Play Minecraft 1.12.2", new View.OnClickListener() { @Override public void onClick(View v) { if (!new McInstaller(rt.home).ready()) { log("Press button 7 first."); return; } startActivity(new android.content.Intent(MainActivity.this, JvmGlActivity.class).putExtra("main", "mc")); } }));
         scroll = new ScrollView(this);
         logView = new TextView(this);
         logView.setTextColor(0xFFE8F4FF);

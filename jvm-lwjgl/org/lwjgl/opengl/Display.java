@@ -2,6 +2,7 @@ package org.lwjgl.opengl;
 
 import dev.glossy.GlossyNative;
 import org.lwjgl.LWJGLException;
+import org.lwjgl.input.Keyboard;
 import org.lwjgl.input.Mouse;
 
 import java.nio.ByteBuffer;
@@ -28,6 +29,7 @@ public final class Display {
         resized = false;
         GLContext.create();
         Mouse.create();
+        Keyboard.create();
         GlossyNative.log("Display created " + w + "x" + h);
     }
 
@@ -60,7 +62,13 @@ public final class Display {
 
     public static void processMessages() {
         int[] ev = new int[4];
-        while (GlossyNative.poll(ev)) Mouse.touch(ev[0], ev[1], ev[2], ev[3]);
+        while (GlossyNative.poll(ev)) {
+            int t = ev[0];
+            if (t <= 3) Mouse.touch(t, ev[1], ev[2], ev[3]);
+            else if (t == 10 || t == 11) Keyboard.key(ev[1], t == 10, (char) ev[2]);
+            else if (t == 12 || t == 13) Mouse.button(ev[1], t == 12);
+            else if (t == 14) Mouse.wheel(ev[1]);
+        }
         int nw = GlossyNative.width(), nh = GlossyNative.height();
         if (nw != w || nh != h) { w = nw; h = nh; resized = true; }
     }

@@ -119,9 +119,10 @@ final class JavaRuntime {
         if (jdk == null) return "runtime not installed\n";
         File marker = new File(home, "inproc.marker");
         marker.createNewFile();
+        Native.jvmUsed = true;
         String r = Native.run(home.getPath(), new File(home, "load_order.txt").getPath(), jdk.getPath(),
                 new File(home, "hello.jar").getPath(), "HelloGlossy",
-                new File(home, "inproc.log").getPath(), tmp.getPath(), new File(home, "inproc.out").getPath(), 256);
+                new File(home, "inproc.log").getPath(), tmp.getPath(), new File(home, "inproc.out").getPath(), 256, "", "");
         marker.delete();
         return r;
     }

@@ -12,12 +12,15 @@
 typedef jint (*create_vm_fn)(JavaVM **, void **, void *);
 
 typedef struct {
-    char base[1024], order[1024], jdk[1024], jar[1024], logf[1024], tmp[1024], outf[1024];
+    char base[1024], order[1024], jdk[1024], logf[1024], tmp[1024], outf[1024];
+    char jar[32768];
+    char opts[8192];
     int heap;
 } Config;
 
 typedef struct {
     char main_class[256];
+    char args[16384];
     int done;
     char result[16384];
 } Job;
@@ -55,16 +58,17 @@ static const char *rc_name(jint rc) {
 }
 
 static int ensure_vm(Job *j) {
+    static char o_cp[33000], o_home[2300], o_xmx[64], o_tmp[2300], o_out[2300], o_err[2300], optbuf[8192];
     FILE *f;
     char line[1024], path[2300], jvmpath[2300];
-    char o_cp[2300], o_home[2300], o_xmx[64], o_tmp[2300], o_out[2300], o_err[2300];
-    JavaVMOption opts[12];
+    JavaVMOption opts[56];
     JavaVMInitArgs args;
     void *jh;
     create_vm_fn create_vm;
     jint rc;
     int n, fd;
     size_t len;
+    char *tok, *save = NULL;
 
     if (g_env) return 1;
     if (g_vm_failed) { say(j, "JVM creation failed earlier in this process - restart the app.\n"); return 0; }
@@ -104,6 +108,7 @@ static int ensure_vm(Job *j) {
     snprintf(o_out, sizeof o_out, "-Dglossy.out=%s", cfg.outf);
     snprintf(o_err, sizeof o_err, "-XX:ErrorFile=%s/hs_err.log", cfg.tmp);
 
+    memset(opts, 0, sizeof opts);
     n = 0;
     opts[n++].optionString = o_cp;
     opts[n++].optionString = o_home;
@@ -114,6 +119,10 @@ static int ensure_vm(Job *j) {
     opts[n++].optionString = (char *) "-Xshare:off";
     opts[n++].optionString = (char *) "-XX:+UseSerialGC";
     opts[n++].optionString = (char *) "-Xrs";
+    snprintf(optbuf, sizeof optbuf, "%s", cfg.opts);
+    for (tok = strtok_r(optbuf, "\n", &save); tok && n < 54; tok = strtok_r(NULL, "\n", &save)) {
+        if (*tok) opts[n++].optionString = tok;
+    }
 
     memset(&args, 0, sizeof args);
     args.version = 0x00010008;
@@ -122,14 +131,32 @@ static int ensure_vm(Job *j) {
     args.ignoreUnrecognized = JNI_FALSE;
 
     rc = create_vm(&g_vm, (void **) &g_env, &args);
-    say(j, "JNI_CreateJavaVM -> %d (%s)\n", (int) rc, rc_name(rc));
+    say(j, "JNI_CreateJavaVM -> %d (%s), %d options\n", (int) rc, rc_name(rc), n);
     if (rc != 0) { g_env = NULL; g_vm_failed = 1; return 0; }
     return 1;
 }
 
+static jobjectArray make_args(JNIEnv *env, const char *s) {
+    jclass str = (*env)->FindClass(env, "java/lang/String");
+    char *c1 = strdup(s), *c2 = strdup(s), *tok, *save = NULL;
+    int n = 0, i = 0;
+    jobjectArray arr;
+    for (tok = strtok_r(c1, "\n", &save); tok; tok = strtok_r(NULL, "\n", &save)) n++;
+    arr = (*env)->NewObjectArray(env, n, str, NULL);
+    save = NULL;
+    for (tok = strtok_r(c2, "\n", &save); tok && i < n; tok = strtok_r(NULL, "\n", &save)) {
+        jstring js = (*env)->NewStringUTF(env, tok);
+        (*env)->SetObjectArrayElement(env, arr, i++, js);
+        (*env)->DeleteLocalRef(env, js);
+    }
+    free(c1);
+    free(c2);
+    return arr;
+}
+
 static void run_job(Job *j) {
     JNIEnv *env;
-    jclass nc, cls, str;
+    jclass nc, cls;
     jmethodID mid;
     jobjectArray arr;
     int reg;
@@ -146,11 +173,10 @@ static void run_job(Job *j) {
     }
 
     cls = (*env)->FindClass(env, j->main_class);
-    if (!cls) { say(j, "class %s not found\n", j->main_class); (*env)->ExceptionDescribe(env); return; }
+    if (!cls) { say(j, "class %s not found\n", j->main_class); (*env)->ExceptionDescribe(env); (*env)->ExceptionClear(env); return; }
     mid = (*env)->GetStaticMethodID(env, cls, "main", "([Ljava/lang/String;)V");
-    if (!mid) { say(j, "main() not found\n"); return; }
-    str = (*env)->FindClass(env, "java/lang/String");
-    arr = (*env)->NewObjectArray(env, 0, str, NULL);
+    if (!mid) { say(j, "main() not found\n"); (*env)->ExceptionClear(env); return; }
+    arr = make_args(env, j->args);
     (*env)->CallStaticVoidMethod(env, cls, mid, arr);
     if ((*env)->ExceptionCheck(env)) {
         (*env)->ExceptionDescribe(env);
@@ -179,20 +205,22 @@ static void *jvm_thread(void *arg) {
 }
 
 static void copy(JNIEnv *env, jstring s, char *dst, size_t cap) {
-    const char *u = (*env)->GetStringUTFChars(env, s, NULL);
+    const char *u = s ? (*env)->GetStringUTFChars(env, s, NULL) : NULL;
     snprintf(dst, cap, "%s", u ? u : "");
     if (u) (*env)->ReleaseStringUTFChars(env, s, u);
 }
 
 JNIEXPORT jstring JNICALL
 Java_dev_glossy_core_Native_run(JNIEnv *env, jclass cls, jstring jbase, jstring jorder, jstring jjdk,
-                                jstring jjar, jstring jmain, jstring jlog, jstring jtmp, jstring jout, jint heapMb) {
+                                jstring jjar, jstring jmain, jstring jlog, jstring jtmp, jstring jout,
+                                jint heapMb, jstring jargs, jstring jopts) {
     Job *j = (Job *) calloc(1, sizeof(Job));
     jstring r;
     pthread_attr_t at;
     pthread_t t;
 
     copy(env, jmain, j->main_class, sizeof j->main_class);
+    copy(env, jargs, j->args, sizeof j->args);
     pthread_mutex_lock(&jm);
     if (g_job) {
         pthread_mutex_unlock(&jm);
@@ -206,6 +234,7 @@ Java_dev_glossy_core_Native_run(JNIEnv *env, jclass cls, jstring jbase, jstring 
     copy(env, jlog, cfg.logf, sizeof cfg.logf);
     copy(env, jtmp, cfg.tmp, sizeof cfg.tmp);
     copy(env, jout, cfg.outf, sizeof cfg.outf);
+    copy(env, jopts, cfg.opts, sizeof cfg.opts);
     cfg.heap = (int) heapMb;
     if (!g_thread_started) {
         pthread_attr_init(&at);
