@@ -4,7 +4,9 @@
 #include <android/native_window_jni.h>
 #include <EGL/egl.h>
 #include <dlfcn.h>
+#include <fcntl.h>
 #include <pthread.h>
+#include <signal.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
@@ -13,7 +15,6 @@
 #include "glossy.h"
 
 #define TAG "GlossyGL"
-static void *g_g4 = NULL;
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, TAG, __VA_ARGS__)
 
 typedef unsigned int GLenum;
@@ -63,6 +64,7 @@ GLFUNCS(DECL)
 
 typedef struct { int type, id, x, y; } Ev;
 
+static void *g_g4 = NULL;
 static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
 static char g_info[6000];
 static char g_err[512];
@@ -80,6 +82,47 @@ static EGLSurface g_surf = EGL_NO_SURFACE;
 static EGLContext g_ctx = EGL_NO_CONTEXT;
 static Ev g_q[256];
 static int g_qh = 0, g_qt = 0;
+
+/* where are we? (shown on screen and written on a native crash) */
+static const char *volatile g_stage = "idle";
+static char g_crash_path[512];
+static struct sigaction g_old[32];
+#define STAGE(s) do { g_stage = (s); } while (0)
+
+static void crash_handler(int sig, siginfo_t *si, void *uc) {
+    if (g_crash_path[0] && strcmp((const char *) g_stage, "idle") != 0) {
+        char buf[300];
+        int n, fd = open(g_crash_path, O_WRONLY | O_CREAT | O_APPEND, 0644);
+        if (fd >= 0) {
+            n = snprintf(buf, sizeof buf, "signal %d at address %p during stage: %s\n", sig, si ? si->si_addr : NULL, (const char *) g_stage);
+            if (n > 0) { ssize_t r = write(fd, buf, (size_t) n); (void) r; }
+            close(fd);
+        }
+    }
+    if (sig > 0 && sig < 32) {
+        if ((g_old[sig].sa_flags & SA_SIGINFO) && g_old[sig].sa_sigaction) { g_old[sig].sa_sigaction(sig, si, uc); return; }
+        if (!(g_old[sig].sa_flags & SA_SIGINFO) && g_old[sig].sa_handler != SIG_DFL && g_old[sig].sa_handler != SIG_IGN && g_old[sig].sa_handler) {
+            g_old[sig].sa_handler(sig);
+            return;
+        }
+    }
+    signal(sig, SIG_DFL);
+}
+
+static void install_crash_handler(const char *path) {
+    static int done = 0;
+    struct sigaction sa;
+    int sigs[5] = { SIGSEGV, SIGABRT, SIGBUS, SIGILL, SIGFPE };
+    int i;
+    snprintf(g_crash_path, sizeof g_crash_path, "%s", path);
+    if (done) return;
+    done = 1;
+    memset(&sa, 0, sizeof sa);
+    sa.sa_sigaction = crash_handler;
+    sa.sa_flags = SA_SIGINFO | SA_ONSTACK;
+    sigemptyset(&sa.sa_mask);
+    for (i = 0; i < 5; i++) sigaction(sigs[i], &sa, &g_old[sigs[i]]);
+}
 
 static void info_add(const char *fmt, ...) {
     char line[512];
@@ -130,6 +173,7 @@ static void close_gl(void) {
     g_surf = EGL_NO_SURFACE;
     g_ctx = EGL_NO_CONTEXT;
     g_ctx_active = 0;
+    STAGE("idle");
 }
 
 /* Runs on the thread that will draw: EGL context + gl4es. */
@@ -147,18 +191,23 @@ static int open_gl(void) {
     g_used_once = 1;
     g_ctx_active = 1;
 
+    STAGE("eglInitialize");
     g_dpy = eglGetDisplay(EGL_DEFAULT_DISPLAY);
     if (g_dpy == EGL_NO_DISPLAY || !eglInitialize(g_dpy, &major, &minor)) { err_set("eglInitialize"); close_gl(); return 0; }
     info_add("EGL %d.%d ok", major, minor);
+    STAGE("eglChooseConfig");
     if (!choose_config(g_dpy, 24, &cfg) && !choose_config(g_dpy, 16, &cfg)) { err_set("no EGL config"); close_gl(); return 0; }
     eglGetConfigAttrib(g_dpy, cfg, EGL_NATIVE_VISUAL_ID, &fmt);
     ANativeWindow_setBuffersGeometry(g_win, 0, 0, fmt);
+    STAGE("eglCreateWindowSurface/eglCreateContext");
     g_surf = eglCreateWindowSurface(g_dpy, cfg, g_win, NULL);
     g_ctx = eglCreateContext(g_dpy, cfg, EGL_NO_CONTEXT, ctxAttr);
     if (g_surf == EGL_NO_SURFACE || g_ctx == EGL_NO_CONTEXT) { err_set("surface/context (egl 0x%x)", eglGetError()); close_gl(); return 0; }
+    STAGE("eglMakeCurrent");
     if (!eglMakeCurrent(g_dpy, g_surf, g_surf, g_ctx)) { err_set("eglMakeCurrent (egl 0x%x)", eglGetError()); close_gl(); return 0; }
     info_add("GLES2 context current");
 
+    STAGE("query real GPU");
     es = dlopen("libGLESv2.so", RTLD_NOW);
     if (es) {
         ges = (const GLubyte *(*)(GLenum)) dlsym(es, "glGetString");
@@ -168,23 +217,28 @@ static int open_gl(void) {
         }
     }
 
+    STAGE("dlopen libgl4es.so");
     g4 = dlopen(g_libpath, RTLD_NOW | RTLD_GLOBAL);
     if (!g4) { err_set("dlopen gl4es: %s", dlerror()); close_gl(); return 0; }
     g_g4 = g4;
     info_add("gl4es library loaded");
+    STAGE("initialize_gl4es");
     init_fn = (void (*)(void)) dlsym(g4, "initialize_gl4es");
     if (init_fn) { init_fn(); info_add("initialize_gl4es() called"); }
     else info_add("note: initialize_gl4es not exported");
 
+    STAGE("resolve gl4es functions");
 #define LOADF(ret, name, args) \
     p_##name = (ret (*) args) dlsym(g4, #name); \
     if (!p_##name) { info_add("missing: %s", #name); miss++; }
     GLFUNCS(LOADF)
     if (miss) { err_set("%d GL functions missing", miss); close_gl(); return 0; }
 
+    STAGE("first gl4es call (glGetString)");
     info_add("gl4es VERSION : %s", S(p_glGetString(GL_VERSION)));
     info_add("gl4es RENDERER: %s", S(p_glGetString(GL_RENDERER)));
     g_ready = 1;
+    STAGE("running");
     return 1;
 }
 
@@ -207,7 +261,7 @@ static void release_window(void) {
     if (g_win) { ANativeWindow_release(g_win); g_win = NULL; }
 }
 
-/* ---------------- Test C: native render thread (Stage 2) ---------------- */
+/* ---------------- Test C: native render thread ---------------- */
 static void quad(float r, float g, float b,
                  float x0, float y0, float z0, float x1, float y1, float z1,
                  float x2, float y2, float z2, float x3, float y3, float z3) {
@@ -236,6 +290,7 @@ static void *render_main(void *arg) {
     (void) arg;
 
     if (open_gl()) {
+        STAGE("build display list");
         list = p_glGenLists(1);
         p_glNewList(list, GL_COMPILE);
         cube();
@@ -245,6 +300,7 @@ static void *render_main(void *arg) {
         if (h < 1) h = 1;
         info_add("surface %dx%d", w, h);
         clock_gettime(CLOCK_MONOTONIC, &t0);
+        STAGE("render loop");
         while (g_run) {
             p_glViewport(0, 0, w, h);
             p_glClearColor(0.04f, 0.10f, 0.17f, 1.f);
@@ -283,6 +339,13 @@ static void *render_main(void *arg) {
 }
 
 JNIEXPORT void JNICALL
+Java_dev_glossy_core_Native_setCrashFile(JNIEnv *env, jclass cls, jstring jpath) {
+    const char *p = (*env)->GetStringUTFChars(env, jpath, NULL);
+    install_crash_handler(p);
+    (*env)->ReleaseStringUTFChars(env, jpath, p);
+}
+
+JNIEXPORT void JNICALL
 Java_dev_glossy_core_Native_glStart(JNIEnv *env, jclass cls, jobject surface, jstring jlib) {
     if (g_started) return;
     attach(env, surface, jlib);
@@ -297,7 +360,7 @@ Java_dev_glossy_core_Native_glStop(JNIEnv *env, jclass cls) {
     release_window();
 }
 
-/* ---------------- Test D: the JVM drives the same bridge (Stage 3) ---------------- */
+/* ---------------- Test D/E/F: the JVM drives the same bridge ---------------- */
 JNIEXPORT void JNICALL
 Java_dev_glossy_core_Native_glAttach(JNIEnv *env, jclass cls, jobject surface, jstring jlib) {
     attach(env, surface, jlib);
@@ -322,14 +385,14 @@ Java_dev_glossy_core_Native_pushTouch(JNIEnv *env, jclass cls, jint type, jint i
 
 JNIEXPORT jstring JNICALL
 Java_dev_glossy_core_Native_glInfo(JNIEnv *env, jclass cls) {
-    char out[7000];
+    char out[7200];
     pthread_mutex_lock(&g_mu);
-    snprintf(out, sizeof out, "%sFPS: %.1f\n", g_info, (double) g_fps);
+    snprintf(out, sizeof out, "%sStage: %s\nFPS: %.1f\n", g_info, (const char *) g_stage, (double) g_fps);
     pthread_mutex_unlock(&g_mu);
     return (*env)->NewStringUTF(env, out);
 }
 
-/* natives of the Java class GlossyNative (registered by hand into the embedded JVM) */
+/* natives of the Java class dev.glossy.GlossyNative (registered by hand into the embedded JVM) */
 #define NEED if (!g_ready) return
 
 static jboolean n_open(JNIEnv *e, jclass c) { return open_gl() ? JNI_TRUE : JNI_FALSE; }
@@ -382,6 +445,22 @@ static jstring n_glString(JNIEnv *e, jclass c, jint name) {
     return (*e)->NewStringUTF(e, S(p_glGetString((GLenum) name)));
 }
 
+void *glossy_gl_sym(const char *name) {
+    void *p;
+    size_t n;
+    char tmp[160];
+    if (!g_g4) return NULL;
+    p = dlsym(g_g4, name);
+    if (p) return p;
+    n = strlen(name);
+    if (n > 3 && n < sizeof tmp && (strcmp(name + n - 3, "ARB") == 0 || strcmp(name + n - 3, "EXT") == 0)) {
+        memcpy(tmp, name, n - 3);
+        tmp[n - 3] = 0;
+        return dlsym(g_g4, tmp);
+    }
+    return NULL;
+}
+
 static int register_core(JNIEnv *env) {
     static const JNINativeMethod m[] = {
         {"open", "()Z", (void *) n_open},
@@ -419,22 +498,6 @@ static int register_core(JNIEnv *env) {
     if (!cls) { (*env)->ExceptionClear(env); return -1; }
     if ((*env)->RegisterNatives(env, cls, m, n) != 0) { (*env)->ExceptionClear(env); return -2; }
     return n;
-}
-
-void *glossy_gl_sym(const char *name) {
-    void *p;
-    size_t n;
-    char tmp[160];
-    if (!g_g4) return NULL;
-    p = dlsym(g_g4, name);
-    if (p) return p;
-    n = strlen(name);
-    if (n > 3 && n < sizeof tmp && (strcmp(name + n - 3, "ARB") == 0 || strcmp(name + n - 3, "EXT") == 0)) {
-        memcpy(tmp, name, n - 3);
-        tmp[n - 3] = 0;
-        return dlsym(g_g4, tmp);
-    }
-    return NULL;
 }
 
 int glossy_register_natives(JNIEnv *env) {

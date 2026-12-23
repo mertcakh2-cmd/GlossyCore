@@ -17,6 +17,7 @@ final class Native {
     static native void glDetach();
     static native void pushTouch(int type, int id, int x, int y);
     static native String glInfo();
+    static native void setCrashFile(String path);
 
     private Native() { }
 }

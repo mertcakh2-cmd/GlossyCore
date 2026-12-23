@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Builds runtime.zip: an OpenJDK for Android (bionic) taken from Termux's public package repository."""
+"""Builds runtime.zip (OpenJDK for Android from Termux's public repo) and copies every non-system
+shared library the JDK needs into the app's native library folder, where Android resolves them by name."""
 import gzip, lzma, os, re, shutil, subprocess, sys, tempfile, urllib.request, zipfile
 
 MIRRORS = [
@@ -81,6 +82,7 @@ def needed(path):
 
 def main():
     out_zip = sys.argv[1]
+    jni_out = sys.argv[2] if len(sys.argv) > 2 else None
     pk = parse(load_index())
     jdkpkg = os.environ.get("JDK_PKG", "openjdk-17")
     if jdkpkg not in pk:
@@ -159,9 +161,48 @@ def main():
             print("  ", k, "<-", v)
         sys.exit(3)
 
+    # ---- every non-system library any JDK file needs, shipped as the app's own native libraries ----
+    soft, ship, todo = {}, set(), []
+
+    def consider(libname, by):
+        if libname in SYSTEM:
+            return
+        p = index.get(libname)
+        if p is None:
+            soft.setdefault(libname, by)
+            return
+        if p.startswith("usr/lib/") and "/jvm/" not in p and p not in ship:
+            ship.add(p)
+            todo.append(p)
+
+    elfs = []
+    bindir = os.path.join(jdk, "bin")
+    if os.path.isdir(bindir):
+        elfs += [os.path.join(bindir, n) for n in sorted(os.listdir(bindir))]
+    for d in (os.path.join(jdk, "lib"), os.path.join(jdk, "lib/server")):
+        if os.path.isdir(d):
+            elfs += [os.path.join(d, n) for n in sorted(os.listdir(d)) if n.endswith(".so")]
+    for f in elfs:
+        if os.path.isfile(f):
+            for n in needed(f):
+                consider(n, os.path.relpath(f, stage))
+    while todo:
+        p = todo.pop()
+        for n in needed(os.path.join(stage, p)):
+            consider(n, p)
+    if soft:
+        print("WARN: libraries needed but not found (features that use them will fail):")
+        for k, v in sorted(soft.items()):
+            print("  ", k, "<-", v)
+
+    if jni_out:
+        os.makedirs(jni_out, exist_ok=True)
+        for p in sorted(ship):
+            shutil.copy2(os.path.join(stage, p), os.path.join(jni_out, os.path.basename(p)))
+        print("shipped as native libs:", sorted(os.path.basename(p) for p in ship))
+
     with open(os.path.join(stage, "load_order.txt"), "w") as f:
-        f.write("\n".join(order) + "\n")
-    print("load order:", order)
+        f.write("" if jni_out else "\n".join(order) + "\n")
 
     os.makedirs(os.path.dirname(os.path.abspath(out_zip)), exist_ok=True)
     count = 0

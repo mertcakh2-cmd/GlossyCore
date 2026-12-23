@@ -69,6 +69,7 @@ public class MainActivity extends Activity {
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
         rt = new JavaRuntime(this);
+        Native.setCrashFile(new java.io.File(getFilesDir(), "native_crash.txt").getPath());
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -134,6 +135,7 @@ public class MainActivity extends Activity {
         log("Device: " + Build.MANUFACTURER + " " + Build.MODEL + " · Android " + Build.VERSION.RELEASE
                 + " (API " + Build.VERSION.SDK_INT + ") · ABIs " + Arrays.toString(Build.SUPPORTED_ABIS));
         log("Runtime installed: " + rt.installed());
+        { java.io.File cf = new java.io.File(getFilesDir(), "native_crash.txt"); if (cf.exists() && cf.length() > 0) { log("NATIVE FAULT from the last run:"); log(JavaRuntime.tail(cf, 40)); } cf.delete(); }
 
         File marker = new File(rt.home, "inproc.marker");
         if (marker.exists()) {

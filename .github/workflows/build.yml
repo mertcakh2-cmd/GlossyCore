@@ -14,7 +14,7 @@ jobs:
           distribution: temurin
           java-version: 17
       - name: Fetch Android OpenJDK runtime (Termux package repo)
-        run: python3 tools/fetch_runtime.py app/src/main/assets/runtime.zip
+        run: python3 tools/fetch_runtime.py app/src/main/assets/runtime.zip app/src/main/jniLibs/arm64-v8a
       - name: Build gl4es (OpenGL to GLES translation)
         run: bash tools/build_gl4es.sh
       - name: Build the LWJGL2-compatible layer
